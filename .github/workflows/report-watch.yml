@@ -1,0 +1,48 @@
+# Once a day this asks https://mustseesales.com/health/jobs whether the daily report went out and the scheduled jobs ran.
+# Anything but a clear yes fails the run, and GitHub sends a failed scheduled run to whoever created this workflow or last changed its schedule
+# (https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs), when that account has Actions notifications switched on.
+# No secret, no checkout, no third-party action, no token permission.
+name: report-watch
+
+on:
+  schedule:
+    # 15:23 UTC, off the hour, where GitHub delays scheduled runs most.
+    - cron: "23 15 * * *"
+  workflow_dispatch:
+    inputs:
+      test_failure:
+        description: "Fail on purpose, to prove the failure notice arrives"
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the site
+        env:
+          TEST_FAILURE: ${{ inputs.test_failure }}
+        run: |
+          set -u
+          if [ "$TEST_FAILURE" = "true" ]; then
+            echo "::error::Deliberate test failure. Nothing is wrong with the site; this run proves the failure notice arrives."
+            exit 1
+          fi
+          # Three tries a minute apart, so one dropped request is not an alarm. The answer is read whatever its status.
+          for try in 1 2 3; do
+            code=$(curl -sS --proto '=https' --max-time 30 --max-filesize 65536 -o answer.json -w '%{http_code}' https://mustseesales.com/health/jobs) || code=000
+            if [ "$code" = "200" ] && jq -e '.ok == true' answer.json > /dev/null 2>&1; then
+              echo "The report went out and every scheduled job ran."
+              exit 0
+            fi
+            echo "try $try: HTTP $code"
+            # The log is public and the answer is not trusted: only the names the site is known to give are printed, so no other text, and no workflow command, reaches the log.
+            jq -r '.stale[]? | strings' answer.json 2> /dev/null | grep -E '^(daily report not (made|sent)|database|job [A-Za-z]{1,40})$' | head -n 20 || true
+            rm -f answer.json
+            [ "$try" = "3" ] || sleep 60
+          done
+          echo "::error::The daily report or a scheduled job is missing or late, or the site did not answer."
+          exit 1
