@@ -33,7 +33,7 @@ jobs:
           fi
           # Three tries a minute apart, so one dropped request is not an alarm. The answer is read whatever its status.
           for try in 1 2 3; do
-            code=$(curl -sS --proto '=https' --max-time 30 --max-filesize 65536 -o answer.json -w '%{http_code}' https://mustseesales.com/health/jobs) || code=000
+            code=$(curl -sS --proto '=https' --max-time 30 --max-filesize 65536 -o answer.json -w '%{http_code}' 'https://mustseesales.com/health/jobs?watchdog=report-watch-v1') || code=000
             if [ "$code" = "200" ] && jq -e '.ok == true' answer.json > /dev/null 2>&1; then
               echo "The report went out and every scheduled job ran."
               exit 0
